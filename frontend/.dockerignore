@@ -1,0 +1,21 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Not needed for the build
+*.test.jsx
+**/*.test.jsx
+README.md
+
+# Secrets / local config
+.env
+.env.*
+
+# Docker / OS / editor
+npm-debug.log*
+Dockerfile
+.dockerignore
+.DS_Store
+.idea/
+.vscode/
