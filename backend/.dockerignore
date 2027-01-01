@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Not needed at runtime
+tests/
+requirements-dev.txt
+pyproject.toml
+Procfile
+
+# Secrets / local config
+.env
+.env.*
+
+# Docker / OS / editor
+Dockerfile
+.dockerignore
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,6 @@
+hazm
+mapply
+numpy
+pandas
+scikit-learn
+tensorflow
