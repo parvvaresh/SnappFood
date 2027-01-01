@@ -1,6 +1,6 @@
 hazm
 mapply
-numpy
+numpy<2.5
 pandas
 scikit-learn
 tensorflow

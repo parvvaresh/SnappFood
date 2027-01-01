@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: snappfood
+
+resources:
+  - namespace.yaml
+  - database.yaml
+  - backend.yaml
+  - frontend.yaml
+
+# CI replaces these tags with the commit SHA when it deploys.
+images:
+  - name: ghcr.io/parvvaresh/snappfood-backend
+    newTag: latest
+  - name: ghcr.io/parvvaresh/snappfood-frontend
+    newTag: latest

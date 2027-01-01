@@ -1,4 +1,4 @@
-name: CI
+name: CI/CD
 
 on:
   push:
@@ -8,6 +8,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  BACKEND_IMAGE: ghcr.io/parvvaresh/snappfood-backend
+  FRONTEND_IMAGE: ghcr.io/parvvaresh/snappfood-frontend
 
 jobs:
   backend:
@@ -62,3 +66,87 @@ jobs:
       - name: Show logs
         if: failure()
         run: docker compose logs
+
+  # Deploys the manifests to a throwaway kind cluster inside the runner.
+  k8s:
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build images
+        run: |
+          docker build -t "$BACKEND_IMAGE:$GITHUB_SHA" backend
+          docker build -t "$FRONTEND_IMAGE:$GITHUB_SHA" frontend
+      - name: Create cluster
+        run: |
+          kind create cluster --wait 120s
+          kind load docker-image "$BACKEND_IMAGE:$GITHUB_SHA" "$FRONTEND_IMAGE:$GITHUB_SHA"
+      - name: Deploy
+        run: |
+          sed -i "s/newTag: .*/newTag: $GITHUB_SHA/" k8s/kustomization.yaml
+          kubectl apply -f k8s/namespace.yaml
+          kubectl -n snappfood create secret generic database --from-literal=password=ci-only
+          kubectl apply -k k8s
+          kubectl -n snappfood rollout status statefulset/database --timeout=180s
+          kubectl -n snappfood rollout status deployment/backend --timeout=240s
+          kubectl -n snappfood rollout status deployment/frontend --timeout=120s
+      - name: Smoke test
+        run: |
+          kubectl -n snappfood port-forward service/frontend 8080:80 &
+          curl --fail --retry 10 --retry-delay 1 --retry-connrefused http://localhost:8080/
+          curl --fail http://localhost:8080/api/predict \
+            -H 'Content-Type: application/json' -d '{"text": "غذا عالی بود"}'
+      - name: Show cluster state
+        if: failure()
+        run: |
+          kubectl -n snappfood get pods,services,pvc
+          kubectl -n snappfood describe pods
+          kubectl -n snappfood logs --all-containers --prefix -l 'app in (database, backend, frontend)'
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [docker, k8s]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and push images
+        run: |
+          docker build -t "$BACKEND_IMAGE:$GITHUB_SHA" -t "$BACKEND_IMAGE:latest" backend
+          docker build -t "$FRONTEND_IMAGE:$GITHUB_SHA" -t "$FRONTEND_IMAGE:latest" frontend
+          docker push --all-tags "$BACKEND_IMAGE"
+          docker push --all-tags "$FRONTEND_IMAGE"
+
+  # Off until the repository variable K8S_DEPLOY is set to "true". Needs the secrets
+  # KUBE_CONFIG (a kubeconfig file) and DB_PASSWORD.
+  deploy:
+    if: github.event_name == 'push' && vars.K8S_DEPLOY == 'true'
+    needs: publish
+    runs-on: ubuntu-latest
+    concurrency: k8s-deploy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure kubectl
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          mkdir -p ~/.kube
+          echo "$KUBE_CONFIG" > ~/.kube/config
+          chmod 600 ~/.kube/config
+      - name: Deploy
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          : "${DB_PASSWORD:?The DB_PASSWORD secret is not set}"
+          sed -i "s/newTag: .*/newTag: $GITHUB_SHA/" k8s/kustomization.yaml
+          kubectl apply -f k8s/namespace.yaml
+          kubectl -n snappfood create secret generic database \
+            --from-literal=password="$DB_PASSWORD" --dry-run=client -o yaml | kubectl apply -f -
+          kubectl apply -k k8s
+          kubectl -n snappfood rollout status statefulset/database --timeout=180s
+          kubectl -n snappfood rollout status deployment/backend --timeout=300s
+          kubectl -n snappfood rollout status deployment/frontend --timeout=120s
